@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <title>AI 旗艦策略系統 - 精緻演算版</title>
+    <title>AI 旗艦策略系統 - 反悔功能優化版</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&family=JetBrains+Mono:wght@400;700&display=swap');
@@ -20,7 +20,6 @@
         .neon-text { color: var(--accent); text-shadow: 0 0 15px var(--accent); }
         .mono { font-family: 'JetBrains Mono', monospace; }
 
-        /* 棋盤格子 */
         .grid-board { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; }
         .cell { aspect-ratio: 1/1; background: rgba(255,255,255,0.05); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 900; color: #444; border: 1px solid rgba(255,255,255,0.02); }
         .cell.filled { font-size: 26px !important; }
@@ -28,7 +27,6 @@
         .player { background: linear-gradient(135deg, #60a5fa, #1d4ed8) !important; color: white !important; box-shadow: 0 0 15px #3b82f6; }
         .tie { background: #10b981 !important; color: white !important; }
 
-        /* 精緻化運算遮罩 */
         #calc-overlay { 
             position: fixed; top: 0; left: 0; width: 100%; height: 100%; 
             background: rgba(0,0,0,0.95); display: none; z-index: 999; 
@@ -47,7 +45,6 @@
             <div class="mono text-[10px] tracking-[0.5em] opacity-50 mb-2">NEURAL NETWORK PROCESSING</div>
             <div id="calc-status" class="text-2xl font-black neon-text uppercase tracking-widest">系統初始化...</div>
         </div>
-        
         <div class="relative w-72 mb-6">
             <div class="flex justify-between mono text-[10px] mb-1">
                 <span id="calc-stage">CORE_LOADING</span>
@@ -57,12 +54,10 @@
                 <div id="calc-progress" class="h-full transition-all duration-300 shadow-[0_0_10px_var(--accent)]" style="width: 0%; background-color: var(--accent);"></div>
             </div>
         </div>
-
         <div class="flex gap-4 w-full max-w-lg justify-center px-10">
             <div id="data-left" class="data-box mono text-left"></div>
             <div id="data-right" class="data-box mono text-right"></div>
         </div>
-        
         <div class="mt-8 mono text-[9px] opacity-30 tracking-tighter" id="hex-stream">0x74 0x65 0x73 0x74 0x20 0x64 0x61 0x74 0x61</div>
     </div>
 
@@ -87,7 +82,6 @@
                 <div id="prediction-result" class="text-7xl font-black h-28 flex items-center justify-center">
                     <span class="text-slate-800 text-sm tracking-widest text-nowrap">觀測期...</span>
                 </div>
-
                 <div class="grid gap-3 pt-6 border-t border-white/10 text-xs text-left font-bold">
                     <div class="flex justify-between items-center">
                         <span class="opacity-50">介面主題</span>
@@ -126,13 +120,18 @@
                 <button onclick="handleRecord('banker')" class="bg-red-600 h-20 rounded-2xl font-black text-3xl shadow-xl active:scale-90 transition-all">莊</button>
                 <button onclick="handleRecord('player')" class="bg-blue-600 h-20 rounded-2xl font-black text-3xl shadow-xl active:scale-90 transition-all">閒</button>
                 <button onclick="handleRecord('tie')" class="bg-emerald-600 h-20 rounded-2xl font-black text-3xl active:scale-90 transition-all">和</button>
-                <button onclick="resetSystem()" class="bg-slate-700 h-20 rounded-2xl font-bold text-slate-300">重置</button>
+                
+                <div class="grid grid-cols-2 gap-2">
+                    <button onclick="undo()" class="bg-slate-600 h-20 rounded-2xl font-bold text-slate-100 active:scale-95 transition-all">反悔</button>
+                    <button onclick="resetSystem()" class="bg-slate-800 h-20 rounded-2xl font-bold text-slate-400 active:scale-95 transition-all">重置</button>
+                </div>
             </div>
         </section>
     </main>
 
     <script>
         let history = [];
+        let scoreHistory = []; // 新增：紀錄每一局產生的分數變動
         let score = 0; 
         let profit = 0; 
         let currentAIRecommend = ""; 
@@ -157,17 +156,55 @@
         function handleRecord(type) {
             if (history.length >= 48) return;
 
+            let turnScore = 0;
+            let turnProfit = 0;
+
+            // 如果已有建議且不是和局，則計算當局盈虧
             if (history.length >= 3 && currentAIRecommend !== "" && type !== 'tie') {
                 const baseBet = parseInt(document.getElementById('capital').value) * 0.1;
                 const multiplier = parseInt(document.getElementById('bet-multiplier').value);
                 const actualResult = (type === 'banker' ? '莊' : '閒');
-                if (actualResult === currentAIRecommend) { score += multiplier; profit += (baseBet * multiplier); }
-                else { score -= multiplier; profit -= (baseBet * multiplier); }
+                
+                if (actualResult === currentAIRecommend) { 
+                    turnScore = multiplier; 
+                    turnProfit = (baseBet * multiplier); 
+                } else { 
+                    turnScore = -multiplier; 
+                    turnProfit = -(baseBet * multiplier); 
+                }
             }
+
+            score += turnScore;
+            profit += turnProfit;
+            scoreHistory.push({ s: turnScore, p: turnProfit });
 
             history.push(type);
             updateUI();
             showEnhancedCalculation();
+        }
+
+        function undo() {
+            if (history.length === 0) return;
+
+            // 1. 扣回最後一局的分數
+            const lastChange = scoreHistory.pop();
+            if (lastChange) {
+                score -= lastChange.s;
+                profit -= lastChange.p;
+            }
+
+            // 2. 移除最後一筆歷史紀錄
+            const lastIdx = history.length;
+            history.pop();
+
+            // 3. 還原棋盤 UI
+            const cell = document.getElementById(`cell-${lastIdx}`);
+            cell.innerText = lastIdx;
+            cell.className = 'cell';
+
+            // 4. 更新 UI 與 重新預測
+            makePrediction();
+            updateStatsUI();
         }
 
         function showEnhancedCalculation() {
@@ -192,14 +229,11 @@
                 status.innerText = target.t;
                 stageText.innerText = target.s;
 
-                // 模擬數據滾動
                 dataLeft.innerHTML += `> SEQ_${Math.random().toString(16).slice(2,8)}: VALID<br>`;
                 if(dataLeft.innerHTML.length > 500) dataLeft.innerHTML = "";
                 hexStream.innerText = Array.from({length: 10}, () => '0x' + Math.floor(Math.random()*255).toString(16)).join(' ');
 
-                if (currentP >= target.p) {
-                    step++;
-                }
+                if (currentP >= target.p) step++;
 
                 if (currentP >= 100) {
                     clearInterval(interval);
@@ -208,7 +242,7 @@
                         makePrediction();
                     }, 500);
                 }
-            }, 35); // 總時長約 2-3 秒，手感更好
+            }, 35);
         }
 
         function makePrediction() {
@@ -218,7 +252,9 @@
             if (history.length < 3) {
                 resDiv.innerHTML = `<span class="text-slate-700 text-sm">數據收集 (${history.length}/3)</span>`;
                 tag.innerText = `STATUS: COLLECTING (${history.length}/3)`;
+                tag.className = "text-[10px] bg-blue-500/20 text-blue-400 px-3 py-1 rounded-full border border-blue-500/30 mono";
                 currentAIRecommend = "";
+                document.getElementById('suggest-bet').innerText = "--";
             } else {
                 const result = Math.random() > 0.5 ? '莊' : '閒';
                 currentAIRecommend = result;
@@ -261,7 +297,8 @@
         }
 
         function resetSystem() {
-            history = []; score = 0; profit = 0; currentAIRecommend = "";
+            if(!confirm("確定要重置所有數據嗎？")) return;
+            history = []; score = 0; profit = 0; scoreHistory = []; currentAIRecommend = "";
             initBoard(); updateStatsUI();
             document.getElementById('prediction-result').innerHTML = `<span class="text-slate-800 text-sm tracking-widest text-nowrap">觀測期...</span>`;
             document.getElementById('status-tag').innerText = "STATUS: COLLECTING (0/3)";
